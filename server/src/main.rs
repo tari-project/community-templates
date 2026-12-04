@@ -42,6 +42,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let config = config::Config::load(&cli)?;
+    let jwt_secret = config.resolve_jwt_secret()?;
 
     tracing::info!("Connecting to database...");
     let opts = SqliteConnectOptions::from_str(&config.database.url)?.create_if_missing(true);
@@ -58,15 +59,23 @@ async fn main() -> anyhow::Result<()> {
     let admin_count = db::admins::count(&pool).await?;
     if admin_count == 0 {
         tracing::info!("No admins found, creating initial admin user...");
-        let hash = api::auth::hash_password(&config.admin.initial_password)
+        let (initial_password, generated) = config.resolve_initial_admin_password()?;
+        let hash = api::auth::hash_password(&initial_password)
             .map_err(|e| anyhow::anyhow!("Failed to hash initial admin password: {:?}", e))?;
         db::admins::create_admin(&pool, &config.admin.initial_username, &hash).await?;
-        tracing::info!("Initial admin '{}' created", config.admin.initial_username);
+        if generated {
+            tracing::warn!(
+                "Initial admin '{}' created with generated one-time password: {} — rotate this password immediately after first login",
+                config.admin.initial_username,
+                initial_password
+            );
+        } else {
+            tracing::info!("Initial admin '{}' created", config.admin.initial_username);
+        }
     }
 
-    // Resolve the effective indexer URL and JWT secret
+    // Resolve the effective indexer URL
     let indexer_url = config.indexer_url().to_string();
-    let jwt_secret = config.jwt_secret();
     tracing::info!("Using indexer at {indexer_url}");
     if config.server.jwt_secret.is_none() {
         tracing::info!(

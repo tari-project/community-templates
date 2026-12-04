@@ -102,12 +102,16 @@ pub struct IndexerConfig {
     pub sync_interval_secs: u64,
 }
 
+const MIN_JWT_SECRET_BYTES: usize = 32;
+const MIN_JWT_SECRET_UNIQUE_BYTES: usize = 8;
+const MIN_ADMIN_PASSWORD_LEN: usize = 8;
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AdminConfig {
     #[serde(default = "default_admin_username")]
     pub initial_username: String,
-    #[serde(default = "default_admin_password")]
-    pub initial_password: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_password: Option<String>,
 }
 
 impl Default for ServerConfig {
@@ -142,7 +146,7 @@ impl Default for AdminConfig {
     fn default() -> Self {
         Self {
             initial_username: default_admin_username(),
-            initial_password: default_admin_password(),
+            initial_password: None,
         }
     }
 }
@@ -187,7 +191,37 @@ impl Config {
             }
         }
 
+        config.validate()?;
+
         Ok(config)
+    }
+
+    /// Validate security-sensitive configuration values before startup.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.admin.initial_username.trim().is_empty() {
+            return Err(ConfigError::InvalidAdminConfig(
+                "admin.initial_username must not be empty".to_string(),
+            ));
+        }
+
+        if let Some(ref pw) = self.admin.initial_password {
+            validate_admin_password_value(pw)?;
+        }
+
+        let _ = self.resolve_jwt_secret()?;
+        Ok(())
+    }
+
+    /// Resolve the initial admin password for first-boot seeding.
+    /// Returns `(password, generated_randomly)`.
+    pub fn resolve_initial_admin_password(&self) -> Result<(String, bool), ConfigError> {
+        match &self.admin.initial_password {
+            Some(pw) => {
+                validate_admin_password_value(pw)?;
+                Ok((pw.clone(), false))
+            }
+            None => Ok((generate_random_password(), true)),
+        }
     }
 
     /// Returns the effective indexer URL, falling back to the network default.
@@ -198,11 +232,12 @@ impl Config {
             .unwrap_or_else(|| self.network.default_indexer_url())
     }
 
-    /// Returns the effective JWT secret as bytes. If none is configured, generates random bytes.
-    pub fn jwt_secret(&self) -> Vec<u8> {
+    /// Validates and resolves the effective JWT secret bytes.
+    /// Hex-encoded secrets are decoded into raw key bytes; if omitted, 32 CSPRNG bytes are generated.
+    pub fn resolve_jwt_secret(&self) -> Result<Vec<u8>, ConfigError> {
         match &self.server.jwt_secret {
-            Some(s) => s.as_bytes().to_vec(),
-            None => generate_random_secret(),
+            Some(s) => decode_and_validate_jwt_secret(s),
+            None => Ok(generate_random_secret()),
         }
     }
 
@@ -223,7 +258,10 @@ impl Config {
              # Options: \"esmeralda\" (testnet, default), \"localnet\"\n\n\
              {contents}\n\
              # [server]\n\
-             # jwt_secret = \"set-for-persistent-sessions\"  # omit to generate random on each startup\n\n\
+             # Generate a 32-byte secret with: openssl rand -hex 32\n\
+             # jwt_secret = \"<64-char-hex-from-openssl-rand-hex-32>\"\n\n\
+             # [admin]\n\
+             # initial_password = \"replace-with-a-strong-unique-password\"  # omit to generate random on first boot\n\n\
              # [indexer]\n\
              # url = \"https://custom-indexer.example.com/\"  # omit to use the network default\n"
         );
@@ -251,6 +289,77 @@ fn generate_random_secret() -> Vec<u8> {
     bytes
 }
 
+fn generate_random_password() -> String {
+    use rand::Rng;
+    let mut bytes = [0u8; 16];
+    rand::rng().fill(&mut bytes[..]);
+    hex::encode(bytes)
+}
+
+pub fn validate_admin_password_value(pw: &str) -> Result<(), ConfigError> {
+    let trimmed = pw.trim();
+    if trimmed.is_empty() {
+        return Err(ConfigError::InvalidAdminConfig(
+            "admin.initial_password must not be empty".to_string(),
+        ));
+    }
+    if trimmed.eq_ignore_ascii_case("change-me") {
+        return Err(ConfigError::InvalidAdminConfig(
+            "admin.initial_password must not use the insecure default 'change-me'".to_string(),
+        ));
+    }
+    if pw.len() < MIN_ADMIN_PASSWORD_LEN {
+        return Err(ConfigError::InvalidAdminConfig(format!(
+            "admin.initial_password must be at least {MIN_ADMIN_PASSWORD_LEN} characters"
+        )));
+    }
+    Ok(())
+}
+
+fn decode_and_validate_jwt_secret(raw: &str) -> Result<Vec<u8>, ConfigError> {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("set-for-persistent-sessions")
+        || trimmed.eq_ignore_ascii_case("change-me")
+    {
+        return Err(ConfigError::WeakJwtSecret(
+            "server.jwt_secret must not use an example placeholder".to_string(),
+        ));
+    }
+
+    let key_bytes = if !trimmed.is_empty()
+        && trimmed.len().is_multiple_of(2)
+        && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        hex::decode(trimmed).expect("validated even-length hex")
+    } else {
+        trimmed.as_bytes().to_vec()
+    };
+
+    if key_bytes.len() < MIN_JWT_SECRET_BYTES {
+        return Err(ConfigError::WeakJwtSecret(format!(
+            "server.jwt_secret must decode to at least {MIN_JWT_SECRET_BYTES} bytes (got {} bytes; e.g. `openssl rand -hex 32`)",
+            key_bytes.len()
+        )));
+    }
+
+    let mut seen = [false; 256];
+    let mut unique_bytes = 0usize;
+    for &b in &key_bytes {
+        let idx = usize::from(b);
+        if !seen[idx] {
+            seen[idx] = true;
+            unique_bytes += 1;
+        }
+    }
+    if unique_bytes < MIN_JWT_SECRET_UNIQUE_BYTES {
+        return Err(ConfigError::WeakJwtSecret(format!(
+            "server.jwt_secret has insufficient entropy (requires at least {MIN_JWT_SECRET_UNIQUE_BYTES} distinct byte values)"
+        )));
+    }
+
+    Ok(key_bytes)
+}
+
 fn default_bind_address() -> String {
     "0.0.0.0".to_string()
 }
@@ -269,10 +378,6 @@ fn default_sync_interval() -> u64 {
 
 fn default_admin_username() -> String {
     "admin".to_string()
-}
-
-fn default_admin_password() -> String {
-    "change-me".to_string()
 }
 
 fn default_base_path() -> String {
@@ -316,4 +421,83 @@ pub enum ConfigError {
     Parse(toml::de::Error),
     #[error("Failed to serialize config: {0}")]
     Serialize(toml::ser::Error),
+    #[error("Invalid admin configuration: {0}")]
+    InvalidAdminConfig(String),
+    #[error("Insecure JWT secret: {0}")]
+    WeakJwtSecret(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_config_does_not_ship_hardcoded_default_password() {
+        let example = include_str!("../../config.example.toml");
+        assert!(
+            !example.lines().any(|line| {
+                let trimmed = line.trim();
+                !trimmed.starts_with('#') && trimmed.contains("change-me")
+            }),
+            "config.example.toml ships active default password 'change-me'"
+        );
+
+        let parsed: Config = toml::from_str(example).expect("example config must parse");
+        assert!(parsed.admin.initial_password.is_none());
+        parsed.validate().expect("example config must validate");
+    }
+
+    #[test]
+    fn rejects_change_me_and_short_initial_passwords_and_generates_random_when_omitted() {
+        let mut cfg = Config::default();
+        let (generated_pw, was_generated) = cfg
+            .resolve_initial_admin_password()
+            .expect("omitted password generates random");
+        assert!(was_generated);
+        assert_eq!(generated_pw.len(), 32);
+
+        cfg.admin.initial_password = Some("change-me".to_string());
+        assert!(matches!(
+            cfg.validate(),
+            Err(ConfigError::InvalidAdminConfig(_))
+        ));
+
+        cfg.admin.initial_password = Some("short".to_string());
+        assert!(matches!(
+            cfg.validate(),
+            Err(ConfigError::InvalidAdminConfig(_))
+        ));
+
+        cfg.admin.initial_password = Some("ValidUniquePass#2026".to_string());
+        cfg.validate().expect("strong admin password accepted");
+    }
+
+    #[test]
+    fn enforces_jwt_secret_minimum_length_hex_decoding_and_entropy() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.resolve_jwt_secret().expect("random secret").len(), 32);
+
+        // Short string (< 32 bytes)
+        cfg.server.jwt_secret = Some("too-short-secret".to_string());
+        assert!(matches!(cfg.validate(), Err(ConfigError::WeakJwtSecret(_))));
+
+        // Example placeholder
+        cfg.server.jwt_secret = Some("set-for-persistent-sessions".to_string());
+        assert!(matches!(cfg.validate(), Err(ConfigError::WeakJwtSecret(_))));
+
+        // Short hex (< 32 decoded bytes even if >= 32 chars, e.g. 40 hex chars = 20 bytes)
+        cfg.server.jwt_secret = Some(hex::encode((0u8..20).collect::<Vec<_>>()));
+        assert!(matches!(cfg.validate(), Err(ConfigError::WeakJwtSecret(_))));
+
+        // 32+ bytes but zero entropy (all identical bytes)
+        cfg.server.jwt_secret = Some("00".repeat(32));
+        assert!(matches!(cfg.validate(), Err(ConfigError::WeakJwtSecret(_))));
+        cfg.server.jwt_secret = Some("a".repeat(40));
+        assert!(matches!(cfg.validate(), Err(ConfigError::WeakJwtSecret(_))));
+
+        // Valid 64-char hex (32 decoded distinct bytes)
+        cfg.server.jwt_secret = Some(hex::encode((0u8..32).collect::<Vec<_>>()));
+        let decoded = cfg.resolve_jwt_secret().expect("valid 32-byte hex secret");
+        assert_eq!(decoded.len(), 32);
+    }
 }

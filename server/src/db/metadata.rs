@@ -134,13 +134,16 @@ pub async fn get_metadata(
 }
 
 /// Returns all categories with their template counts, ordered by frequency.
+/// Excludes templates marked as blacklisted in `template_curation`.
 pub async fn get_categories(pool: &SqlitePool) -> Result<Vec<(String, i64)>, sqlx::Error> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         r#"
-        SELECT category, COUNT(*) AS cnt
-        FROM template_metadata
-        WHERE category IS NOT NULL AND category != ''
-        GROUP BY category
+        SELECT m.category, COUNT(*) AS cnt
+        FROM template_metadata m
+        LEFT JOIN template_curation c ON m.template_address = c.template_address
+        WHERE m.category IS NOT NULL AND m.category != ''
+          AND COALESCE(c.is_blacklisted, 0) = 0
+        GROUP BY m.category
         ORDER BY cnt DESC
         "#,
     )
@@ -149,16 +152,19 @@ pub async fn get_categories(pool: &SqlitePool) -> Result<Vec<(String, i64)>, sql
     Ok(rows)
 }
 
-/// Returns the most popular tags across all templates, ordered by frequency.
+/// Returns the most popular tags across all non-blacklisted templates, ordered by frequency.
 pub async fn get_popular_tags(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<(String, i64)>, sqlx::Error> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         r#"
-        SELECT json_each.value AS tag, COUNT(*) AS cnt
-        FROM template_metadata, json_each(template_metadata.tags)
-        GROUP BY json_each.value
+        SELECT j.value AS tag, COUNT(*) AS cnt
+        FROM template_metadata m
+        LEFT JOIN template_curation c ON m.template_address = c.template_address
+        CROSS JOIN json_each(m.tags) AS j
+        WHERE COALESCE(c.is_blacklisted, 0) = 0
+        GROUP BY j.value
         ORDER BY cnt DESC
         LIMIT ?
         "#,
@@ -167,4 +173,119 @@ pub async fn get_popular_tags(
     .fetch_all(pool)
     .await?;
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::templates::{set_blacklisted, upsert_template, NewTemplate};
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    fn sample_addr(byte: u8) -> PublishedTemplateAddress {
+        PublishedTemplateAddress::from_hash([byte; 32].into())
+    }
+
+    async fn setup_pool() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite");
+        sqlx::migrate!("../migrations")
+            .run(&pool)
+            .await
+            .expect("migrations");
+        pool
+    }
+
+    #[tokio::test]
+    async fn blacklisted_templates_are_excluded_from_tags_and_categories() {
+        let pool = setup_pool().await;
+        let visible_addr = sample_addr(0x11);
+        let blocked_addr = sample_addr(0x22);
+
+        for (addr, name) in [(visible_addr, "SwapPool"), (blocked_addr, "PhishPool")] {
+            upsert_template(
+                &pool,
+                &NewTemplate {
+                    template_address: addr,
+                    template_name: name.to_string(),
+                    author_public_key: "00".repeat(32),
+                    binary_hash: "ab".repeat(32),
+                    at_epoch: 1,
+                    metadata_hash: None,
+                },
+            )
+            .await
+            .expect("upsert template");
+        }
+
+        upsert_metadata(
+            &pool,
+            &NewMetadata {
+                template_address: visible_addr,
+                name: "SwapPool".to_string(),
+                version: "0.1.0".to_string(),
+                description: "Constant product AMM".to_string(),
+                tags: vec!["defi".to_string(), "amm".to_string()],
+                category: Some("DeFi".to_string()),
+                repository: None,
+                documentation: None,
+                homepage: None,
+                license: Some("BSD-3-Clause".to_string()),
+                logo_url: None,
+                commit_hash: None,
+                supersedes: None,
+                extra: serde_json::json!({}),
+                schema_version: 1,
+                cbor_bytes: vec![0xa0],
+                functions: vec![],
+            },
+        )
+        .await
+        .expect("upsert visible metadata");
+
+        upsert_metadata(
+            &pool,
+            &NewMetadata {
+                template_address: blocked_addr,
+                name: "PhishPool".to_string(),
+                version: "0.1.0".to_string(),
+                description: "Spam metadata".to_string(),
+                tags: vec!["defi".to_string(), "spam-tag".to_string()],
+                category: Some("SpamCategory".to_string()),
+                repository: None,
+                documentation: None,
+                homepage: None,
+                license: None,
+                logo_url: None,
+                commit_hash: None,
+                supersedes: None,
+                extra: serde_json::json!({}),
+                schema_version: 1,
+                cbor_bytes: vec![0xa0],
+                functions: vec![],
+            },
+        )
+        .await
+        .expect("upsert blocked metadata");
+
+        assert!(set_blacklisted(&pool, &blocked_addr, true)
+            .await
+            .expect("blacklist template"));
+
+        let categories = get_categories(&pool).await.expect("get_categories");
+        assert_eq!(categories, vec![("DeFi".to_string(), 1)]);
+
+        let tags = get_popular_tags(&pool, 10).await.expect("get_popular_tags");
+        assert!(
+            !tags.iter().any(|(t, _)| t == "spam-tag"),
+            "blacklisted tag still served: {tags:?}"
+        );
+        assert_eq!(
+            tags.iter().find(|(t, _)| t == "defi").map(|(_, c)| *c),
+            Some(1),
+            "blacklisted template inflated shared tag count: {tags:?}"
+        );
+    }
 }

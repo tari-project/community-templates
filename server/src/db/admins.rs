@@ -19,6 +19,13 @@ pub async fn get_by_username(
         .await
 }
 
+pub async fn get_by_id(pool: &SqlitePool, id: i32) -> Result<Option<AdminRow>, sqlx::Error> {
+    sqlx::query_as::<_, AdminRow>("SELECT * FROM admins WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+}
+
 pub async fn create_admin(
     pool: &SqlitePool,
     username: &str,
@@ -44,12 +51,36 @@ pub async fn list_admins(pool: &SqlitePool) -> Result<Vec<AdminRow>, sqlx::Error
         .await
 }
 
-pub async fn delete_admin(pool: &SqlitePool, id: i32) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM admins WHERE id = ?")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteAdminOutcome {
+    Deleted,
+    NotFound,
+    LastAdmin,
+}
+
+pub async fn delete_admin(pool: &SqlitePool, id: i32) -> Result<DeleteAdminOutcome, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let exists: Option<(i32,)> = sqlx::query_as("SELECT id FROM admins WHERE id = ?")
         .bind(id)
-        .execute(pool)
+        .fetch_optional(&mut *tx)
         .await?;
-    Ok(result.rows_affected() > 0)
+    if exists.is_none() {
+        return Ok(DeleteAdminOutcome::NotFound);
+    }
+
+    let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM admins")
+        .fetch_one(&mut *tx)
+        .await?;
+    if total <= 1 {
+        return Ok(DeleteAdminOutcome::LastAdmin);
+    }
+
+    sqlx::query("DELETE FROM admins WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(DeleteAdminOutcome::Deleted)
 }
 
 pub async fn update_password(

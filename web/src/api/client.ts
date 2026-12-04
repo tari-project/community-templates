@@ -239,10 +239,10 @@ export const api = {
     deleteAdmin: (id: number) =>
       request<{ ok: boolean }>(`/admin/admins/${id}`, { method: "DELETE" }),
 
-    changePassword: (id: number, new_password: string) =>
+    changePassword: (id: number, current_password: string, new_password: string) =>
       request<{ ok: boolean }>(`/admin/admins/${id}/password`, {
         method: "PUT",
-        body: JSON.stringify({ new_password }),
+        body: JSON.stringify({ current_password, new_password }),
       }),
 
     reindex: () =>

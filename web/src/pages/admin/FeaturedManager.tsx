@@ -79,13 +79,27 @@ function TemplateList({
             url={t.logo_url}
             alt={t.template_name}
             size={32}
-            trusted
+            trusted={t.is_featured && !t.is_blacklisted}
           />
           <div style={{ flex: 1, minWidth: 0 }}>
             <strong>{t.template_name}</strong>
             <span style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginLeft: "0.75rem" }}>
               {t.template_address.slice(0, 12)}...
             </span>
+            {t.logo_url && (
+              <div
+                style={{
+                  color: "var(--text-muted)",
+                  fontSize: "0.75rem",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+                title={t.logo_url}
+              >
+                Logo URL: <code>{t.logo_url}</code>
+              </div>
+            )}
           </div>
           <button
             className={`btn ${t.is_featured ? "btn-outline" : "btn-primary"}`}

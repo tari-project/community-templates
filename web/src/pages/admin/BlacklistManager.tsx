@@ -78,7 +78,12 @@ function TemplateRow({
         borderRadius: "var(--radius)",
       }}
     >
-      <SafeImage url={t.logo_url} alt={t.template_name} size={32} trusted />
+      <SafeImage
+        url={t.logo_url}
+        alt={t.template_name}
+        size={32}
+        trusted={t.is_featured && !t.is_blacklisted}
+      />
       <div style={{ flex: 1, minWidth: 0 }}>
         <strong>{t.template_name}</strong>
         <span style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginLeft: "0.75rem" }}>

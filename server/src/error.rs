@@ -1,5 +1,5 @@
 use axum::{
-    http::StatusCode,
+    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -45,11 +45,31 @@ impl AppError {
         }
     }
 
+    pub fn payload_too_large(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            message: msg.into(),
+        }
+    }
+
     pub fn internal(msg: impl Into<String>) -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: msg.into(),
         }
+    }
+
+    pub fn too_many_requests_response(msg: impl Into<String>, retry_after_secs: u64) -> Response {
+        let retry_secs = retry_after_secs.max(1);
+        let mut resp = (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ErrorBody { error: msg.into() }),
+        )
+            .into_response();
+        if let Ok(val) = HeaderValue::from_str(&retry_secs.to_string()) {
+            resp.headers_mut().insert(header::RETRY_AFTER, val);
+        }
+        resp
     }
 }
 

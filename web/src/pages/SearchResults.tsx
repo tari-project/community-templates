@@ -9,6 +9,7 @@ export default function SearchResults() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [tagSuggestions, setTagSuggestions] = useState<TagCount[]>([]);
   const [categorySuggestions, setCategorySuggestions] = useState<CategoryCount[]>([]);
 
@@ -36,12 +37,31 @@ export default function SearchResults() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
+    setError(null);
     api
       .search({ q: q || undefined, tags: tags || undefined, category: category || undefined, limit: 50 })
-      .then((r) => setResults(r.results))
-      .catch(console.error)
-      .finally(() => setLoading(false));
+      .then((r) => {
+        if (!cancelled) {
+          setResults(r.results);
+        }
+      })
+      .catch((err) => {
+        console.error(err);
+        if (!cancelled) {
+          setResults([]);
+          setError(err instanceof Error ? err.message : "Failed to search templates.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [q, tags, category]);
 
   const handleSearch = (e: React.FormEvent) => {
@@ -93,7 +113,13 @@ export default function SearchResults() {
 
       {loading && <p style={{ color: "var(--text-muted)" }}>Searching...</p>}
 
-      {!loading && results.length === 0 && (
+      {!loading && error && (
+        <p role="alert" style={{ color: "var(--color-danger, #ef4444)" }}>
+          {error}
+        </p>
+      )}
+
+      {!loading && !error && results.length === 0 && (
         <p style={{ color: "var(--text-muted)" }}>
           {q || tags || category ? "No templates found matching your criteria." : "No templates indexed yet."}
         </p>

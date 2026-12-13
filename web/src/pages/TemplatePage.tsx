@@ -4,6 +4,15 @@ import { api, type TemplateResponse } from "../api/client";
 import SafeImage from "../components/SafeImage";
 import FunctionSignature from "../components/FunctionSignature";
 
+function isSafeHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export default function TemplatePage() {
   const { addr } = useParams<{ addr: string }>();
   const [template, setTemplate] = useState<TemplateResponse | null>(null);
@@ -11,13 +20,30 @@ export default function TemplatePage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!addr) return;
+    if (!addr) {
+      setTemplate(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
     setLoading(true);
+    setError(null);
+    setTemplate(null);
     api
       .getTemplate(addr)
-      .then(setTemplate)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (!cancelled) setTemplate(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [addr]);
 
   const functionDocs = useMemo(
@@ -55,7 +81,7 @@ export default function TemplatePage() {
             }}
           >
             <Link
-              to={`/authors/${template.author_public_key}`}
+              to={`/authors/${encodeURIComponent(template.author_public_key)}`}
               style={{ color: "var(--text-muted)", fontSize: "0.85rem", textDecoration: "none" }}
             >
               by {template.author_friendly_name || <code>{truncatedAuthor}</code>}
@@ -92,17 +118,17 @@ export default function TemplatePage() {
           )}
 
           <div style={{ display: "flex", gap: "1.5rem", flexWrap: "wrap", fontSize: "0.9rem" }}>
-            {meta.repository && (
+            {meta.repository && isSafeHttpUrl(meta.repository) && (
               <a href={meta.repository} target="_blank" rel="noopener noreferrer">
                 Repository
               </a>
             )}
-            {meta.documentation && (
+            {meta.documentation && isSafeHttpUrl(meta.documentation) && (
               <a href={meta.documentation} target="_blank" rel="noopener noreferrer">
                 Documentation
               </a>
             )}
-            {meta.homepage && (
+            {meta.homepage && isSafeHttpUrl(meta.homepage) && (
               <a href={meta.homepage} target="_blank" rel="noopener noreferrer">
                 Homepage
               </a>
@@ -115,11 +141,11 @@ export default function TemplatePage() {
           {meta.commit_hash && (
             <div style={{ marginTop: "0.75rem", fontSize: "0.85rem", color: "var(--text-muted)" }}>
               Commit: <code style={{ fontSize: "0.8rem" }}>{meta.commit_hash}</code>
-              {meta.repository && (
+              {meta.repository && isSafeHttpUrl(meta.repository) && (
                 <>
                   {" "}
                   <a
-                    href={`${meta.repository.replace(/\.git$/, "")}/commit/${meta.commit_hash}`}
+                    href={`${meta.repository.replace(/\/+$/, "").replace(/\.git$/, "")}/commit/${encodeURIComponent(meta.commit_hash)}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     style={{ fontSize: "0.8rem" }}
@@ -134,7 +160,7 @@ export default function TemplatePage() {
           {meta.supersedes && (
             <div style={{ marginTop: "0.5rem", fontSize: "0.85rem" }}>
               Supersedes:{" "}
-              <Link to={`/templates/${meta.supersedes}`} style={{ fontSize: "0.85rem" }}>
+              <Link to={`/templates/${encodeURIComponent(meta.supersedes)}`} style={{ fontSize: "0.85rem" }}>
                 <code style={{ fontSize: "0.8rem" }}>{meta.supersedes.slice(0, 16)}...</code>
               </Link>
             </div>

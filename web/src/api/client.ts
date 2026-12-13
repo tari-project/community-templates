@@ -140,9 +140,12 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     },
   });
   if (!resp.ok) {
-    if (resp.status === 401) {
+    if (resp.status === 401 && path !== "/auth/login") {
       localStorage.removeItem("admin_token");
-      window.location.href = `${BASE}/admin/login`;
+      const loginUrl = `${BASE}/admin/login`;
+      if (window.location.pathname !== loginUrl) {
+        window.location.href = loginUrl;
+      }
       throw new Error("Session expired");
     }
     const body = await resp.json().catch(() => ({ error: resp.statusText }));
@@ -182,7 +185,8 @@ export const api = {
 
   getCategories: () => request<CategoryCount[]>("/categories"),
 
-  getTemplate: (addr: string) => request<TemplateResponse>(`/templates/${addr}`),
+  getTemplate: (addr: string) =>
+    request<TemplateResponse>(`/templates/${encodeURIComponent(addr)}`),
 
   search: (params: {
     q?: string;
@@ -217,13 +221,13 @@ export const api = {
       request<AdminTemplate[]>(`/admin/templates?limit=${limit}&offset=${offset}`),
 
     setFeatured: (addr: string, featured: boolean, order?: number) =>
-      request<{ ok: boolean }>(`/admin/templates/${addr}/featured`, {
+      request<{ ok: boolean }>(`/admin/templates/${encodeURIComponent(addr)}/featured`, {
         method: "PUT",
         body: JSON.stringify({ featured, order }),
       }),
 
     setBlacklisted: (addr: string, blacklisted: boolean) =>
-      request<{ ok: boolean }>(`/admin/templates/${addr}/blacklist`, {
+      request<{ ok: boolean }>(`/admin/templates/${encodeURIComponent(addr)}/blacklist`, {
         method: "PUT",
         body: JSON.stringify({ blacklisted }),
       }),

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const ALLOWED_EXTENSIONS = [".png", ".jpg", ".jpeg", ".svg", ".webp", ".gif"];
 
@@ -26,6 +26,10 @@ export default function SafeImage({
   trusted?: boolean;
 }) {
   const [errored, setErrored] = useState(false);
+
+  useEffect(() => {
+    setErrored(false);
+  }, [url]);
 
   if (!trusted || !url || !isValidLogoUrl(url) || errored) {
     return (

@@ -7,15 +7,36 @@ export default function AuthorPage() {
   const { pubkey } = useParams<{ pubkey: string }>();
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!pubkey) return;
+    if (!pubkey) {
+      setResults([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
     setLoading(true);
+    setError(null);
+    setResults([]);
     api
       .search({ author: pubkey, limit: 100 })
-      .then((r) => setResults(r.results))
-      .catch(console.error)
-      .finally(() => setLoading(false));
+      .then((r) => {
+        if (!cancelled) setResults(r.results);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          console.error(e);
+          setError(e instanceof Error ? e.message : "Failed to load author templates");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [pubkey]);
 
   // Use the friendly name from the first result that has one
@@ -32,7 +53,9 @@ export default function AuthorPage() {
 
       {loading && <p style={{ color: "var(--text-muted)" }}>Loading...</p>}
 
-      {!loading && results.length === 0 && (
+      {!loading && error && <p style={{ color: "#e53e3e" }}>Error: {error}</p>}
+
+      {!loading && !error && results.length === 0 && (
         <p style={{ color: "var(--text-muted)" }}>No templates found for this author.</p>
       )}
 

@@ -18,13 +18,21 @@ export default function CategorySelect({ value, onChange, suggestions, placehold
   // Sync external value changes
   useEffect(() => { setInput(value); }, [value]);
 
+  const trimmedInput = input.trim();
   const filtered = suggestions.filter(
-    (s) => s.category.toLowerCase().includes(input.toLowerCase()),
+    (s) => s.category.toLowerCase().includes(trimmedInput.toLowerCase()),
   );
 
+  useEffect(() => {
+    if (highlightIdx >= filtered.length) {
+      setHighlightIdx(filtered.length - 1);
+    }
+  }, [filtered.length, highlightIdx]);
+
   const select = (cat: string) => {
-    setInput(cat);
-    onChange(cat);
+    const normalized = cat.trim();
+    setInput(normalized);
+    onChange(normalized);
     setOpen(false);
     setHighlightIdx(-1);
   };
@@ -32,6 +40,7 @@ export default function CategorySelect({ value, onChange, suggestions, placehold
   const clear = () => {
     setInput("");
     onChange("");
+    setHighlightIdx(-1);
     inputRef.current?.focus();
   };
 
@@ -40,15 +49,23 @@ export default function CategorySelect({ value, onChange, suggestions, placehold
       e.preventDefault();
       if (highlightIdx >= 0 && highlightIdx < filtered.length) {
         select(filtered[highlightIdx].category);
-      } else if (input.trim()) {
-        select(input.trim());
+      } else if (trimmedInput) {
+        select(trimmedInput);
+      } else {
+        clear();
+        setOpen(false);
       }
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      setHighlightIdx((i) => Math.min(i + 1, filtered.length - 1));
+      if (filtered.length > 0) {
+        setOpen(true);
+        setHighlightIdx((i) => Math.min(i + 1, filtered.length - 1));
+      }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setHighlightIdx((i) => Math.max(i - 1, 0));
+      if (filtered.length > 0) {
+        setHighlightIdx((i) => Math.max(i - 1, 0));
+      }
     } else if (e.key === "Escape") {
       setOpen(false);
       setHighlightIdx(-1);
@@ -72,13 +89,19 @@ export default function CategorySelect({ value, onChange, suggestions, placehold
           ref={inputRef}
           type="text"
           value={input}
-          onChange={(e) => { setInput(e.target.value); onChange(e.target.value); setOpen(true); setHighlightIdx(-1); }}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setInput(raw);
+            onChange(raw.trim());
+            setOpen(true);
+            setHighlightIdx(-1);
+          }}
           onFocus={() => setOpen(true)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          style={{ width: "100%", paddingRight: value ? "2rem" : undefined }}
+          style={{ width: "100%", paddingRight: value.trim() ? "2rem" : undefined }}
         />
-        {value && (
+        {value.trim() && (
           <button
             type="button"
             onClick={clear}

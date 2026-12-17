@@ -15,14 +15,37 @@ export default function TagInput({ value, onChange, suggestions, placeholder = "
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const selectedLower = new Set(value.map((v) => v.trim().toLowerCase()));
+  const trimmedInput = input.trim();
+  const trimmedLower = trimmedInput.toLowerCase();
+
   const filtered = suggestions.filter(
-    (s) => !value.includes(s.tag) && s.tag.toLowerCase().includes(input.toLowerCase()),
+    (s) => !selectedLower.has(s.tag.toLowerCase()) && s.tag.toLowerCase().includes(trimmedLower),
   );
 
-  const addTag = (tag: string) => {
-    const t = tag.trim().toLowerCase();
-    if (t && !value.includes(t)) {
-      onChange([...value, t]);
+  const hasCustomOption =
+    trimmedInput.length > 0 &&
+    !selectedLower.has(trimmedLower) &&
+    !filtered.some((s) => s.tag.toLowerCase() === trimmedLower);
+  const optionCount = filtered.length + (hasCustomOption ? 1 : 0);
+
+  const addTags = (raw: string) => {
+    const parts = raw
+      .split(",")
+      .map((part) => part.trim().toLowerCase())
+      .filter(Boolean);
+    if (parts.length > 0) {
+      const next = [...value];
+      const seen = new Set(selectedLower);
+      for (const part of parts) {
+        if (!seen.has(part)) {
+          seen.add(part);
+          next.push(part);
+        }
+      }
+      if (next.length !== value.length) {
+        onChange(next);
+      }
     }
     setInput("");
     setHighlightIdx(-1);
@@ -30,26 +53,32 @@ export default function TagInput({ value, onChange, suggestions, placeholder = "
   };
 
   const removeTag = (tag: string) => {
-    onChange(value.filter((t) => t !== tag));
+    const targetLower = tag.trim().toLowerCase();
+    onChange(value.filter((t) => t.trim().toLowerCase() !== targetLower));
     inputRef.current?.focus();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.key === "Enter" || e.key === ",") && input.trim()) {
+    if ((e.key === "Enter" || e.key === ",") && trimmedInput) {
       e.preventDefault();
       if (highlightIdx >= 0 && highlightIdx < filtered.length) {
-        addTag(filtered[highlightIdx].tag);
+        addTags(filtered[highlightIdx].tag);
       } else {
-        addTag(input);
+        addTags(input);
       }
     } else if (e.key === "Backspace" && !input && value.length > 0) {
       removeTag(value[value.length - 1]);
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      setHighlightIdx((i) => Math.min(i + 1, filtered.length - 1));
+      if (optionCount > 0) {
+        setOpen(true);
+        setHighlightIdx((i) => Math.min(i + 1, optionCount - 1));
+      }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setHighlightIdx((i) => Math.max(i - 1, 0));
+      if (optionCount > 0) {
+        setHighlightIdx((i) => Math.max(i - 1, 0));
+      }
     } else if (e.key === "Escape") {
       setOpen(false);
       setHighlightIdx(-1);
@@ -67,7 +96,7 @@ export default function TagInput({ value, onChange, suggestions, placeholder = "
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  const showDropdown = open && (filtered.length > 0 || input.trim());
+  const showDropdown = open && optionCount > 0;
 
   return (
     <div ref={containerRef} style={{ position: "relative", flex: 1, minWidth: "200px" }}>
@@ -115,7 +144,16 @@ export default function TagInput({ value, onChange, suggestions, placeholder = "
           ref={inputRef}
           type="text"
           value={input}
-          onChange={(e) => { setInput(e.target.value); setOpen(true); setHighlightIdx(-1); }}
+          onChange={(e) => {
+            const nextVal = e.target.value;
+            if (nextVal.includes(",")) {
+              addTags(nextVal);
+            } else {
+              setInput(nextVal);
+              setOpen(true);
+              setHighlightIdx(-1);
+            }
+          }}
           onFocus={() => setOpen(true)}
           onKeyDown={handleKeyDown}
           placeholder={value.length === 0 ? placeholder : ""}
@@ -153,7 +191,7 @@ export default function TagInput({ value, onChange, suggestions, placeholder = "
           {filtered.map((s, i) => (
             <li
               key={s.tag}
-              onMouseDown={(e) => { e.preventDefault(); addTag(s.tag); }}
+              onMouseDown={(e) => { e.preventDefault(); addTags(s.tag); }}
               onMouseEnter={() => setHighlightIdx(i)}
               style={{
                 padding: "0.4rem 0.75rem",
@@ -170,9 +208,9 @@ export default function TagInput({ value, onChange, suggestions, placeholder = "
               <span style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>{s.count}</span>
             </li>
           ))}
-          {input.trim() && !filtered.some((s) => s.tag === input.trim().toLowerCase()) && (
+          {hasCustomOption && (
             <li
-              onMouseDown={(e) => { e.preventDefault(); addTag(input); }}
+              onMouseDown={(e) => { e.preventDefault(); addTags(trimmedInput); }}
               onMouseEnter={() => setHighlightIdx(filtered.length)}
               style={{
                 padding: "0.4rem 0.75rem",
@@ -183,7 +221,7 @@ export default function TagInput({ value, onChange, suggestions, placeholder = "
                 background: highlightIdx === filtered.length ? "var(--color-purple-dim)" : "transparent",
               }}
             >
-              Add "{input.trim()}"
+              Add "{trimmedInput}"
             </li>
           )}
         </ul>

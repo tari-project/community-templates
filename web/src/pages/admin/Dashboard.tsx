@@ -1,19 +1,46 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type StatsResponse } from "../../api/client";
 
 export default function Dashboard() {
   const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const [reindexing, setReindexing] = useState(false);
   const [reindexMessage, setReindexMessage] = useState<string | null>(null);
   const [reindexError, setReindexError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
 
-  function refreshStats() {
-    api.admin.getStats().then(setStats).catch(console.error);
-  }
+  const refreshStats = useCallback(() => {
+    const reqId = ++requestIdRef.current;
+    setStatsLoading(true);
+    setStatsError(null);
+    api.admin
+      .getStats()
+      .then((next) => {
+        if (mountedRef.current && reqId === requestIdRef.current) {
+          setStats(next);
+        }
+      })
+      .catch((err) => {
+        if (mountedRef.current && reqId === requestIdRef.current) {
+          setStatsError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current && reqId === requestIdRef.current) {
+          setStatsLoading(false);
+        }
+      });
+  }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     refreshStats();
-  }, []);
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [refreshStats]);
 
   async function handleReindex() {
     const confirmation = window.prompt(
@@ -43,7 +70,32 @@ export default function Dashboard() {
 
   return (
     <div>
-      <h2 style={{ marginBottom: "2rem" }}>Dashboard</h2>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "1rem",
+          marginBottom: "2rem",
+        }}
+      >
+        <h2 style={{ margin: 0 }}>Dashboard</h2>
+        <button
+          type="button"
+          className="btn btn-outline"
+          onClick={refreshStats}
+          disabled={statsLoading}
+          style={{ padding: "0.35rem 0.85rem", fontSize: "0.85rem" }}
+        >
+          {statsLoading ? "Refreshing..." : "Refresh Stats"}
+        </button>
+      </div>
+
+      {statsError && (
+        <p style={{ marginBottom: "1rem", color: "#b33" }}>
+          Failed to load stats: {statsError}
+        </p>
+      )}
 
       <div
         style={{

@@ -6,13 +6,32 @@ import TemplateCard from "../components/TemplateCard";
 export default function Home() {
   const [featured, setFeatured] = useState<TemplateResponse[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
     api
       .getFeatured()
-      .then(setFeatured)
-      .catch(console.error)
-      .finally(() => setLoading(false));
+      .then((items) => {
+        if (active) {
+          setFeatured(items);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof Error ? err.message : "Failed to load featured templates.");
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
@@ -58,6 +77,12 @@ export default function Home() {
       {loading && (
         <p style={{ textAlign: "center", color: "var(--text-muted)" }}>
           Loading...
+        </p>
+      )}
+
+      {!loading && error && (
+        <p style={{ textAlign: "center", color: "#b33" }}>
+          {error}
         </p>
       )}
     </div>

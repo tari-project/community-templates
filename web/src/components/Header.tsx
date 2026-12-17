@@ -1,15 +1,42 @@
-import { Link, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
 
 export default function Header() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (location.pathname === "/search") {
+      const params = new URLSearchParams(location.search);
+      setQuery(params.get("q") ?? "");
+    } else {
+      setQuery("");
+    }
+  }, [location.pathname, location.search]);
+
+  const applySearch = (nextRaw: string) => {
+    const trimmed = nextRaw.trim();
+    if (trimmed) {
+      const params =
+        location.pathname === "/search" ? new URLSearchParams(location.search) : new URLSearchParams();
+      params.set("q", trimmed);
+      params.delete("page");
+      navigate(`/search?${params.toString()}`);
+    } else if (location.pathname === "/search") {
+      const params = new URLSearchParams(location.search);
+      if (params.has("q")) {
+        params.delete("q");
+        params.delete("page");
+        const qs = params.toString();
+        navigate(qs ? `/search?${qs}` : "/search");
+      }
+    }
+  };
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (query.trim()) {
-      navigate(`/search?q=${encodeURIComponent(query.trim())}`);
-    }
+    applySearch(query);
   };
 
   return (
@@ -54,7 +81,13 @@ export default function Header() {
             type="search"
             placeholder="Search templates..."
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setQuery(next);
+              if (next === "" && location.pathname === "/search") {
+                applySearch("");
+              }
+            }}
             style={{ width: "100%" }}
           />
         </form>

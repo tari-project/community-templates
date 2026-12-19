@@ -6,6 +6,7 @@ pub struct AdminRow {
     pub id: i32,
     pub username: String,
     pub password_hash: String,
+    pub token_version: i64,
     pub created_at: DateTime<Utc>,
 }
 
@@ -57,11 +58,13 @@ pub async fn update_password(
     id: i32,
     password_hash: &str,
 ) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query("UPDATE admins SET password_hash = ? WHERE id = ?")
-        .bind(password_hash)
-        .bind(id)
-        .execute(pool)
-        .await?;
+    let result = sqlx::query(
+        "UPDATE admins SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
+    )
+    .bind(password_hash)
+    .bind(id)
+    .execute(pool)
+    .await?;
     Ok(result.rows_affected() > 0)
 }
 

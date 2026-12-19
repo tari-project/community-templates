@@ -69,7 +69,35 @@ pub struct NewMetadata {
     pub functions: Vec<FunctionDocRow>,
 }
 
-pub async fn upsert_metadata(pool: &SqlitePool, m: &NewMetadata) -> Result<(), sqlx::Error> {
+#[derive(Debug)]
+pub enum SignedMetadataUpsertError {
+    NameImmutable { existing: String, incoming: String },
+    StaleSequence { incoming: i64, last_accepted: i64 },
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for SignedMetadataUpsertError {
+    fn from(err: sqlx::Error) -> Self {
+        Self::Database(err)
+    }
+}
+
+#[derive(Debug)]
+pub enum OnChainMetadataUpsertError {
+    SupersededBySignedUpdate { last_sequence: i64 },
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for OnChainMetadataUpsertError {
+    fn from(err: sqlx::Error) -> Self {
+        Self::Database(err)
+    }
+}
+
+async fn upsert_metadata_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    m: &NewMetadata,
+) -> Result<(), sqlx::Error> {
     let tags_json = serde_json::to_string(&m.tags).unwrap_or_else(|_| "[]".to_string());
     let functions_json = serde_json::to_string(&m.functions).unwrap_or_else(|_| "[]".to_string());
     sqlx::query(
@@ -118,8 +146,93 @@ pub async fn upsert_metadata(pool: &SqlitePool, m: &NewMetadata) -> Result<(), s
     .bind(m.schema_version)
     .bind(&m.cbor_bytes)
     .bind(&functions_json)
-    .execute(pool)
+    .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+/// Persist metadata verified against the immutable on-chain `metadata_hash`,
+/// refusing to roll back a template whose metadata has already been updated via
+/// an author-signed submission (`last_sequence > 0`).
+pub async fn upsert_on_chain_metadata(
+    pool: &SqlitePool,
+    m: &NewMetadata,
+) -> Result<(), OnChainMetadataUpsertError> {
+    let addr = canonical_addr(&m.template_address);
+    let mut tx = pool.begin().await?;
+    let existing_seq: Option<(i64,)> = sqlx::query_as(
+        "SELECT last_sequence FROM template_metadata_sequences WHERE template_address = ?",
+    )
+    .bind(&addr)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    if let Some((last_sequence,)) = existing_seq {
+        if last_sequence > 0 {
+            return Err(OnChainMetadataUpsertError::SupersededBySignedUpdate { last_sequence });
+        }
+    }
+
+    upsert_metadata_in_tx(&mut tx, m).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Atomically enforce `name` immutability and strictly increasing `sequence`
+/// before persisting an author-signed metadata update.
+pub async fn upsert_signed_metadata(
+    pool: &SqlitePool,
+    m: &NewMetadata,
+    sequence: i64,
+) -> Result<(), SignedMetadataUpsertError> {
+    let addr = canonical_addr(&m.template_address);
+    let mut tx = pool.begin().await?;
+
+    let existing_name: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM template_metadata WHERE template_address = ?")
+            .bind(&addr)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+    if let Some((existing,)) = existing_name {
+        if m.name != existing {
+            return Err(SignedMetadataUpsertError::NameImmutable {
+                existing,
+                incoming: m.name.clone(),
+            });
+        }
+    }
+
+    let seq_update = sqlx::query(
+        r#"
+        INSERT INTO template_metadata_sequences (template_address, last_sequence, updated_at)
+        VALUES (?, ?, datetime('now'))
+        ON CONFLICT (template_address) DO UPDATE SET
+            last_sequence = EXCLUDED.last_sequence,
+            updated_at = datetime('now')
+        WHERE EXCLUDED.last_sequence > template_metadata_sequences.last_sequence
+        "#,
+    )
+    .bind(&addr)
+    .bind(sequence)
+    .execute(&mut *tx)
+    .await?;
+
+    if seq_update.rows_affected() == 0 {
+        let current: (i64,) = sqlx::query_as(
+            "SELECT last_sequence FROM template_metadata_sequences WHERE template_address = ?",
+        )
+        .bind(&addr)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Err(SignedMetadataUpsertError::StaleSequence {
+            incoming: sequence,
+            last_accepted: current.0,
+        });
+    }
+
+    upsert_metadata_in_tx(&mut tx, m).await?;
+    tx.commit().await?;
     Ok(())
 }
 

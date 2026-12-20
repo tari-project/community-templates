@@ -7,9 +7,9 @@ license = "BSD-3-Clause"
 [dependencies]
 tari_ootle_template_metadata = { version = "0.7", features = ["json"] }
 tari_engine_types = "0.31"
-tari_crypto = "0.23"
+tari_crypto = "0.23.4"
 
-anyhow = "1"
+anyhow = "1.0.105"
 argon2 = "0.5"
 axum = { version = "0.8", features = ["macros"] }
 blake2 = "0.10"
@@ -17,15 +17,15 @@ chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 hex = "0.4"
 jsonwebtoken = "9"
-rand = "0.9"
+rand = "0.9.5"
 reqwest = { version = "0.12", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "json", "chrono"] }
 thiserror = "2"
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1.54", features = ["full"] }
 toml = "0.8"
-url = "2"
+url = "2.5.9"
 tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
